@@ -72,6 +72,7 @@ export function registerStores(M) {
     sourceLines: [],
     sourceTotal: 0,
     sourceError: null,
+    primedCollapse: false,  // the tree starts shut; set once, on first load
     expanded: [],           // box ids showing every member
     direction: 'TB',
     showExternal: false,

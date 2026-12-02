@@ -12,7 +12,7 @@
 import M from 'https://mikesmullin.github.io/m-js/dist/m.min.js';
 import { registerStores, registerCiteStore, cites } from './lib/store.mjs';
 import { registerDiagram } from './components/diagram.mjs';
-import { registerTree } from './components/tree.mjs';
+import { registerTree, collapsibleKeys } from './components/tree.mjs';
 import { registerSource } from './components/source.mjs';
 import { registerPanel } from './components/panel.mjs';
 import { registerCiteBar } from './components/citebar.mjs';
@@ -195,6 +195,14 @@ export async function boot() {
   // report's `root:` line is what tells an agent which checkout the paths are
   // relative to, so it has to be filled in once the graph arrives.
   cites.root = graph.root;
+
+  // The tree opens collapsed. Fully expanded is every symbol of every file at
+  // once — 2117 rows on a 151-file checkout — which is a wall, not an
+  // overview. Only on first load: a rescan keeps whatever you had open.
+  if (!view.primedCollapse) {
+    view.primedCollapse = true;
+    view.collapsedDirs = collapsibleKeys(graph.files);
+  }
   // Drop the static placeholder before mounting. m.js appends its tree, so a
   // leftover boot div stays in the flow and pushes a 100vh layout off-screen.
   const host = document.querySelector('#app');

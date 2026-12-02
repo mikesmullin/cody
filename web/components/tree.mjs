@@ -34,15 +34,18 @@ function buildTree(files) {
  * reactive state from inside a render getter re-triggers the redraw that is
  * computing it, which is an infinite loop, not a cache.
  */
-function flatten(dir, depth, out, view, byFile) {
+function flatten(dir, depth, out, view, byFile, forceOpen = false) {
   for (const sub of [...dir.dirs.values()].sort((a, b) => a.name.localeCompare(b.name))) {
-    const collapsed = view.isCollapsed(sub.path);
+    // A search overrides collapse. Otherwise typing in the filter box while
+    // the tree is shut returns a list of folder names — the matches are all
+    // hidden behind exactly the state the filter is meant to see past.
+    const collapsed = forceOpen ? false : view.isCollapsed(sub.path);
     out.push({ type: 'dir', key: 'd:' + sub.path, name: sub.name, path: sub.path, depth, collapsed });
-    if (!collapsed) flatten(sub, depth + 1, out, view, byFile);
+    if (!collapsed) flatten(sub, depth + 1, out, view, byFile, forceOpen);
   }
   for (const f of dir.files) {
     out.push({ type: 'file', key: 'f:' + f.rel, name: f.name, path: f.rel, lang: f.lang, depth });
-    if (view.isCollapsed('file:' + f.rel)) continue;
+    if (!forceOpen && view.isCollapsed('file:' + f.rel)) continue;
     const nodes = byFile.get(f.rel) ?? [];
     for (const node of nodes) {
       // The module box repeats the filename; show its members directly under
@@ -126,7 +129,7 @@ export function registerTree(M) {
             || n.members.some((m) => m.name.toLowerCase().includes(q)))) : g.files,
       );
       const out = [];
-      flatten(tree, 0, out, v, byFile);
+      flatten(tree, 0, out, v, byFile, Boolean(q));
       return out;
     },
 

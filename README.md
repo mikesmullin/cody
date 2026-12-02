@@ -73,6 +73,7 @@ cody langs            list supported languages
 | right-click | clear the current group |
 | `F` | fit the diagram to the window |
 | `/` | focus the filter box |
+| collapse all | fold every folder and file; the tree **starts collapsed**, and a search sees past it |
 | scroll | zoom, about the pointer |
 | drag the background | pan |
 | **middle-drag** | pan from anywhere, boxes included — the left button over a box belongs to selecting and citing |
@@ -244,7 +245,7 @@ trees rather than regex guesses, and
 bun test tests/
 ```
 
-82 tests over the extractors, edge resolution, layout, citations and the
+85 tests over the extractors, edge resolution, layout, citations and the
 server — including path-traversal refusal and a named regression test for each
 defect called out above.
 
