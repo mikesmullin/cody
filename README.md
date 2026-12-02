@@ -2,6 +2,15 @@
 
 Browse a codebase as UML in your browser — and cite code back to your agent.
 
+![cody showing a Rust module as a UML class diagram, with two citation groups marked](docs/screenshot.png)
+
+> `cody web` on a Rust project, scoped to one module. Containment diamonds run
+> from `mappings.rs` to the types it declares; `«struct»` and `«enumeration»`
+> are real UML stereotypes, `+`/`-` real visibility. Citation mode is armed
+> (bottom-left): the bright rows are the group being built, the dimmer ones
+> were cited earlier, and the panel names exactly what the next click would
+> cite — `src/mappings.rs:81-83`.
+
 `cd` into any project, run `cody web`, and your browser opens on a class
 diagram of what is there. Navigate the tree, read the diagram, drill into
 source lines. Then press **E** and point: clicking a class, a function, or a
