@@ -151,6 +151,21 @@ button.primary:disabled { opacity: .35; cursor: default; }
 .scope-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scope-chip button { background: none; border: none; color: var(--dim); cursor: pointer; margin-left: auto; }
 
+.tree-tools {
+  display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+  padding: 5px 10px; border-bottom: 1px solid var(--border);
+}
+.tree-tool {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: transparent; border: 1px solid transparent; color: var(--muted);
+  font: 500 11px/1 var(--sans); padding: 4px 6px; border-radius: 5px; cursor: pointer;
+}
+.tree-tool:hover { color: var(--text); background: var(--panel-2); border-color: var(--border); }
+.tree-tool i { font-size: 13px; }
+.tree-count {
+  margin-left: auto; color: var(--dim); font: 400 10px/1 var(--mono);
+}
+
 .tree-rows { overflow: auto; flex: 1; padding: 4px 0 10px; }
 
 .row { font: 400 12px/1 var(--sans); }

@@ -242,7 +242,7 @@ trees rather than regex guesses, and
 bun test tests/
 ```
 
-75 tests over the extractors, edge resolution, layout, citations and the
+82 tests over the extractors, edge resolution, layout, citations and the
 server — including path-traversal refusal and a named regression test for each
 defect called out above.
 

@@ -65,6 +65,30 @@ function flatten(dir, depth, out, view, byFile) {
   }
 }
 
+/**
+ * Every collapsible key in a file list: one per directory, one per file.
+ *
+ * A file is collapsible because it holds symbols, so "collapse all" folds
+ * those away too — folding only directories would still leave a few hundred
+ * member rows on screen, which is the thing being escaped. Exported and pure
+ * so it can be tested without a DOM.
+ */
+export function collapsibleKeys(files) {
+  const keys = [];
+  const dirs = new Set();
+  for (const f of files) {
+    const parts = f.rel.split('/');
+    parts.pop();
+    let acc = '';
+    for (const part of parts) {
+      acc = acc ? `${acc}/${part}` : part;
+      if (!dirs.has(acc)) { dirs.add(acc); keys.push(acc); }
+    }
+    keys.push('file:' + f.rel);
+  }
+  return keys;
+}
+
 const LANG_ICON = {
   javascript: 'ph-file-js', rust: 'ph-file-code',
   css: 'ph-file-css', html: 'ph-file-html',
@@ -104,6 +128,21 @@ export function registerTree(M) {
       const out = [];
       flatten(tree, 0, out, v, byFile);
       return out;
+    },
+
+    get collapsibleKeys() {
+      return collapsibleKeys(this.graph.files);
+    },
+
+    get allCollapsed() {
+      const keys = this.collapsibleKeys;
+      if (!keys.length) return false;
+      const have = new Set(this.view.collapsedDirs);
+      return keys.every((k) => have.has(k));
+    },
+
+    toggleAll() {
+      this.view.collapsedDirs = this.allCollapsed ? [] : this.collapsibleKeys;
     },
 
     indent(row) { return `padding-left:${8 + row.depth * 13}px`; },
@@ -177,6 +216,15 @@ export function registerTree(M) {
     <span x-text="view.scope"></span>
     <button type="button" @click="view.scope = 'all'" title="Clear scope">
       <i class="ph ph-x"></i></button>
+  </div>
+
+  <div class="tree-tools">
+    <button type="button" class="tree-tool" @click="toggleAll()"
+            :title="allCollapsed ? 'Expand all (every folder and file)' : 'Collapse all (every folder and file)'">
+      <i class="ph" :class="allCollapsed ? 'ph-arrows-out-line-vertical' : 'ph-arrows-in-line-vertical'"></i>
+      <span x-text="allCollapsed ? 'expand all' : 'collapse all'"></span>
+    </button>
+    <span class="tree-count" x-text="graph.files.length + ' files'"></span>
   </div>
 
   <div class="tree-rows">
