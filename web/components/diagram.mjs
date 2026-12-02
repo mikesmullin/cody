@@ -185,9 +185,20 @@ export function registerDiagram(M) {
     },
 
     down(ev) {
-      if (ev.button !== 0) return;
-      // Dragging the background pans; dragging a box must not.
-      if (ev.target.closest?.('.box')) return;
+      const middle = ev.button === 1;
+      if (ev.button !== 0 && !middle) return;
+
+      // Left-drag pans the background only: over a box the left button belongs
+      // to selecting and citing. Middle-drag pans from anywhere, boxes
+      // included — that is the whole point of having it, since on a dense
+      // diagram the background you are allowed to grab can be nowhere near
+      // where you want to drag from.
+      if (!middle && ev.target.closest?.('.box')) return;
+
+      // Chrome and Firefox open their autoscroll widget on a middle press;
+      // without this the page starts auto-scrolling mid-pan.
+      if (middle) ev.preventDefault();
+
       this.dragging = true;
       this._start = { x: ev.clientX - this.panX, y: ev.clientY - this.panY };
       this._gEl = ev.currentTarget.querySelector('#canvas-root');

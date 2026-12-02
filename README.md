@@ -73,7 +73,9 @@ cody langs            list supported languages
 | right-click | clear the current group |
 | `F` | fit the diagram to the window |
 | `/` | focus the filter box |
-| scroll / drag | zoom / pan |
+| scroll | zoom, about the pointer |
+| drag the background | pan |
+| **middle-drag** | pan from anywhere, boxes included — the left button over a box belongs to selecting and citing |
 
 Every citation goes to the clipboard immediately — the point is to paste into
 a chat without reaching for a button. **Copy** re-copies if focus was lost.
