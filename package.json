@@ -1,0 +1,37 @@
+{
+  "name": "cody",
+  "version": "0.1.0",
+  "description": "Browse a codebase as UML in your browser, and cite code to your agent.",
+  "type": "module",
+  "bin": {
+    "cody": "./bin/cody.mjs"
+  },
+  "main": "src/index.mjs",
+  "scripts": {
+    "start": "bun run bin/cody.mjs web",
+    "test": "bun test tests/"
+  },
+  "license": "MIT",
+  "author": "Mike Smullin",
+  "dependencies": {
+    "@vscode/tree-sitter-wasm": "0.3.1",
+    "web-tree-sitter": "0.27.2"
+  },
+  "files": [
+    "bin",
+    "src",
+    "web",
+    "vendor",
+    "LICENSE",
+    "README.md"
+  ],
+  "keywords": [
+    "uml",
+    "class-diagram",
+    "codebase",
+    "tree-sitter",
+    "agent",
+    "citation",
+    "bun"
+  ]
+}
