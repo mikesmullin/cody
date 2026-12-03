@@ -6,11 +6,17 @@
  * as a whole knows what they point at. Resolving them here means the diagram
  * can draw an arrow between two boxes instead of to a string, and anything that
  * stays unresolved is classified as external so it can be folded away.
+ *
+ * The scan also carries the git worktree's diff, and marks every box and every
+ * member that a changed line falls inside. It has to happen here rather than in
+ * the browser: the line ranges git reports and the line ranges the parser
+ * reports are only comparable if they came from the same read of the file.
  */
 
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { walk } from './walk.mjs';
+import { gitState, changedWithin } from './git.mjs';
 import { withTree } from './parser.mjs';
 import { LANGS, langOf } from './langs.mjs';
 
@@ -30,8 +36,12 @@ const EXTRACTORS = {
 const TRY_EXTS = ['', '.mjs', '.js', '.jsx', '.cjs', '.ts', '.rs', '.css', '.html'];
 const TRY_INDEX = ['index.mjs', 'index.js', 'mod.rs', 'lib.rs', 'index.html'];
 
-export async function scan(root, { maxFiles, onProgress } = {}) {
+export async function scan(root, { maxFiles, onProgress, git: wantGit = true } = {}) {
   const started = Date.now();
+  // Before the walk, so the diff describes a worktree no older than the one
+  // being parsed. Either order can race an editor; this one errs toward
+  // reporting a change we can still see rather than one we cannot.
+  const git = wantGit ? await gitState(root) : null;
   const files = await walk(root, { maxFiles });
 
   const nodes = [];
@@ -81,6 +91,9 @@ export async function scan(root, { maxFiles, onProgress } = {}) {
   const index = buildIndex(nodes);
   const edges = resolveEdges(rawEdges, index, byFile);
 
+  const fileList = files.map((f) => ({ rel: f.rel, lang: f.lang, bytes: f.bytes }));
+  if (git) annotateDiff(nodes, fileList, git);
+
   return {
     root,
     generatedAt: new Date().toISOString(),
@@ -93,11 +106,50 @@ export async function scan(root, { maxFiles, onProgress } = {}) {
       errors: errors.length,
     },
     langs: tally(files),
+    git,
     nodes,
     edges,
-    files: files.map((f) => ({ rel: f.rel, lang: f.lang, bytes: f.bytes })),
+    files: fileList,
     errors,
   };
+}
+
+/**
+ * Mark what the diff touched, in place.
+ *
+ * `changed` is the flag the views filter on; `changedLines` is the diff
+ * clipped to that symbol, which is what makes a citation specific — an agent
+ * gets "this function, lines 44-47 are new" instead of "this function is
+ * somehow dirty". Pure apart from the mutation, so it can be tested without a
+ * repo on disk.
+ */
+export function annotateDiff(nodes, fileList, git) {
+  const entries = git?.files ?? {};
+  for (const f of fileList) {
+    const e = entries[f.rel];
+    if (!e) continue;
+    f.changed = true;
+    f.status = e.status;
+    f.plus = e.plus;
+    f.minus = e.minus;
+    f.whole = e.whole;
+  }
+  for (const node of nodes) {
+    const e = entries[node.file];
+    if (!e) continue;
+    const ranges = changedWithin(e, node.line, node.endLine);
+    if (ranges.length) {
+      node.changed = true;
+      node.changedLines = ranges;
+    }
+    for (const m of node.members) {
+      const mr = changedWithin(e, m.line, m.endLine);
+      if (!mr.length) continue;
+      m.changed = true;
+      m.changedLines = mr;
+    }
+  }
+  return { nodes, files: fileList };
 }
 
 function tally(files) {

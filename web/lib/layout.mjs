@@ -22,6 +22,14 @@ export const BOX = {
   gapX: 48,
   gapY: 72,
   maxRows: 8,       // rows shown before a "+n more" row
+  // A layer is a row, and a row of 24 boxes is 7700px wide — which fits a
+  // window at 16%, where nothing is legible. Wide layers wrap into several
+  // rows instead, at a width chosen to land the whole canvas near this aspect
+  // ratio. Diff mode made this urgent (its boxes are mostly unconnected, so
+  // they all pile into layer 0) but it applies just as much to a large clean
+  // project, which laid out 39,000px wide.
+  aspect: 1.7,
+  minWrap: 1300,    // below this, wrapping costs more than it saves
 };
 
 /** Cheap text measure — a monospace advance beats a canvas round-trip here. */
@@ -68,7 +76,9 @@ export function visibleMembers(node, expanded) {
  * @param {{nodes:Array,edges:Array}} graph
  * @param {{expanded?:Set<string>, direction?:'TB'|'LR'}} opts
  */
-export function layout(graph, { expanded = new Set(), direction = 'TB', dense = false } = {}) {
+export function layout(graph, {
+  expanded = new Set(), direction = 'TB', dense = false, wrap = true, wrapAt = null,
+} = {}) {
   const nodes = graph.nodes.filter(Boolean);
   const ids = new Set(nodes.map((n) => n.id));
   // Only edges between boxes we are drawing can take part in layering.
@@ -155,33 +165,68 @@ export function layout(graph, { expanded = new Set(), direction = 'TB', dense = 
   const placed = [];
   let cursor = 0;
   const horizontal = direction === 'LR';
+  const gapAlong = horizontal ? BOX.gapY : BOX.gapX;
+  const gapDepth = horizontal ? BOX.gapX : BOX.gapY;
+  const alongOf = (s) => (horizontal ? s.h : s.w);
+  const depthOf = (s) => (horizontal ? s.w : s.h);
 
-  layers.forEach((row) => {
-    const sizes = row.map((n) => sized.get(n.id));
-    const along = sizes.reduce(
-      (sum, s) => sum + (horizontal ? s.h : s.w) + (horizontal ? BOX.gapY : BOX.gapX),
+  // Pick the wrap width from the layout's own totals, not from the window:
+  // fitting already learned the hard way that deciding layout from the
+  // viewport and then fitting to it is bistable. Solving
+  // W / ((A/W) * d) = aspect for W gives W = sqrt(aspect * A * d), where A is
+  // the total along-extent of every box and d the average layer depth.
+  const totalAlong = nodes.reduce((sum, n) => sum + alongOf(sized.get(n.id)) + gapAlong, 0);
+  const avgDepth = layers.length
+    ? layers.reduce(
+      (sum, row) => sum + Math.max(...row.map((n) => depthOf(sized.get(n.id))), 0) + gapDepth,
       0,
-    ) - (horizontal ? BOX.gapY : BOX.gapX);
-    const depth = Math.max(...sizes.map((s) => (horizontal ? s.w : s.h)), 0);
-    let off = -along / 2;
-    row.forEach((n, i) => {
-      const s = sizes[i];
-      const box = horizontal
-        ? { x: cursor, y: off }
-        : { x: off, y: cursor };
-      placed.push({
-        node: n,
-        x: box.x,
-        y: box.y,
-        w: s.w,
-        h: s.h,
-        rows: s.rows,
-        overflow: s.overflow,
-        layer: layers.indexOf(row),
+    ) / layers.length
+    : 0;
+  const limit = wrapAt ?? (wrap
+    ? Math.max(BOX.minWrap, Math.sqrt(BOX.aspect * totalAlong * avgDepth))
+    : Infinity);
+
+  layers.forEach((row, layerIndex) => {
+    // Split the layer into as many rows as it takes to stay under `limit`,
+    // keeping the barycenter order so a wrapped layer still reads left to
+    // right. A box wider than the limit gets a row to itself rather than
+    // being dropped.
+    const chunks = [];
+    let chunk = [];
+    let used = 0;
+    for (const n of row) {
+      const span = alongOf(sized.get(n.id)) + gapAlong;
+      if (chunk.length && used + span > limit) {
+        chunks.push(chunk);
+        chunk = [];
+        used = 0;
+      }
+      chunk.push(n);
+      used += span;
+    }
+    if (chunk.length) chunks.push(chunk);
+
+    for (const part of chunks) {
+      const sizes = part.map((n) => sized.get(n.id));
+      const along = sizes.reduce((sum, s) => sum + alongOf(s) + gapAlong, 0) - gapAlong;
+      const depth = Math.max(...sizes.map(depthOf), 0);
+      let off = -along / 2;
+      part.forEach((n, i) => {
+        const s = sizes[i];
+        placed.push({
+          node: n,
+          x: horizontal ? cursor : off,
+          y: horizontal ? off : cursor,
+          w: s.w,
+          h: s.h,
+          rows: s.rows,
+          overflow: s.overflow,
+          layer: layerIndex,
+        });
+        off += alongOf(s) + gapAlong;
       });
-      off += (horizontal ? s.h : s.w) + (horizontal ? BOX.gapY : BOX.gapX);
-    });
-    cursor += depth + (horizontal ? BOX.gapX : BOX.gapY);
+      cursor += depth + gapDepth;
+    }
   });
 
   // --- normalise to a positive origin and compute the content extent.

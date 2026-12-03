@@ -4,9 +4,16 @@
  * The tree is where high-level browsing actually happens (the diagram is for
  * relationships), so symbol rows here are citable too — clicking a function in
  * the tree while armed cites exactly what clicking it in the diagram would.
+ *
+ * In diff mode the tree is the list of files the worktree touched, and the
+ * symbols under each are narrowed to the ones a changed line falls inside. A
+ * changed file whose edit landed between symbols (an import, a comment) shows
+ * as a file row with nothing under it, which is the honest answer rather than
+ * an empty-looking bug.
  */
 
 import { cites, itemForNode, itemForMember } from '../lib/cite.mjs';
+import { diffBadge } from '../lib/diff.mjs';
 
 /** Group the scanned files into a nested directory tree. */
 function buildTree(files) {
@@ -34,38 +41,79 @@ function buildTree(files) {
  * reactive state from inside a render getter re-triggers the redraw that is
  * computing it, which is an infinite loop, not a cache.
  */
-function flatten(dir, depth, out, view, byFile, forceOpen = false) {
+function flatten(dir, depth, out, ctx) {
+  const { view, byFile, forceOpen, diff, entries } = ctx;
   for (const sub of [...dir.dirs.values()].sort((a, b) => a.name.localeCompare(b.name))) {
     // A search overrides collapse. Otherwise typing in the filter box while
     // the tree is shut returns a list of folder names — the matches are all
     // hidden behind exactly the state the filter is meant to see past.
     const collapsed = forceOpen ? false : view.isCollapsed(sub.path);
     out.push({ type: 'dir', key: 'd:' + sub.path, name: sub.name, path: sub.path, depth, collapsed });
-    if (!collapsed) flatten(sub, depth + 1, out, view, byFile, forceOpen);
+    if (!collapsed) flatten(sub, depth + 1, out, ctx);
   }
   for (const f of dir.files) {
-    out.push({ type: 'file', key: 'f:' + f.rel, name: f.name, path: f.rel, lang: f.lang, depth });
+    const entry = entries[f.rel] ?? null;
+    out.push({
+      type: 'file', key: 'f:' + f.rel, name: f.name, path: f.rel, lang: f.lang, depth,
+      gone: f.gone ?? false,
+      status: f.gone ? 'deleted' : entry?.status ?? null,
+      badge: f.gone ? 'gone' : diffBadge(entry),
+    });
+    if (f.gone) continue; // nothing on disk, so nothing to list under it
     if (!forceOpen && view.isCollapsed('file:' + f.rel)) continue;
     const nodes = byFile.get(f.rel) ?? [];
     for (const node of nodes) {
       // The module box repeats the filename; show its members directly under
       // the file rather than a box row that says the same thing twice.
       const isModuleBox = node.id === f.rel;
+      const members = diff ? node.members.filter((m) => m.changed) : node.members;
+      // A box whose own lines are untouched is not part of this diff, and
+      // neither are its members by definition — skip the whole box.
+      if (diff && !isModuleBox && !node.changed && !members.length) continue;
       if (!isModuleBox) {
         out.push({
           type: 'box', key: 'b:' + node.id, name: node.name, id: node.id,
           kind: node.kind, stereotype: node.stereotype, depth: depth + 1, node,
+          changed: Boolean(node.changed),
         });
       }
-      for (const m of node.members) {
+      for (const m of members) {
         out.push({
           type: 'member', key: 'm:' + m.id, name: m.name, id: m.id,
           kind: m.kind, vis: m.vis, line: m.line, sig: m.sig,
           depth: depth + (isModuleBox ? 1 : 2), node, member: m,
+          changed: Boolean(m.changed),
         });
       }
     }
   }
+}
+
+/**
+ * Every row the sidebar shows, built from plain data.
+ *
+ * Exported and pure so the filtering rules — search overriding collapse, diff
+ * mode narrowing to changed symbols — can be tested without a DOM or a store.
+ */
+export function treeRows({ files, nodes, view, query = '', diff = false, entries = {} }) {
+  const byFile = new Map();
+  for (const n of nodes) {
+    if (!byFile.has(n.file)) byFile.set(n.file, []);
+    byFile.get(n.file).push(n);
+  }
+  const q = query.trim().toLowerCase();
+  const matching = q
+    ? files.filter((f) =>
+      f.rel.toLowerCase().includes(q)
+      || (byFile.get(f.rel) ?? []).some((n) =>
+        n.name.toLowerCase().includes(q)
+        || n.members.some((m) => m.name.toLowerCase().includes(q))))
+    : files;
+  const out = [];
+  flatten(buildTree(matching), 0, out, {
+    view, byFile, forceOpen: Boolean(q), diff, entries,
+  });
+  return out;
 }
 
 /**
@@ -111,30 +159,25 @@ export function registerTree(M) {
     get view() { return M.store('view'); },
     get cite() { return M.store('cite'); },
 
+    get diff() { return this.view.diff && this.graph.hasDiff; },
+
+    get listed() {
+      return this.diff ? this.graph.changedFiles : this.graph.files;
+    },
+
     get rows() {
-      const g = this.graph;
-      const v = this.view;
-      // Local, not stored: this getter runs during render.
-      const byFile = new Map();
-      for (const n of g.nodes) {
-        if (!byFile.has(n.file)) byFile.set(n.file, []);
-        byFile.get(n.file).push(n);
-      }
-      const q = v.query.trim().toLowerCase();
-      const tree = buildTree(
-        q ? g.files.filter((f) =>
-          f.rel.toLowerCase().includes(q)
-          || (byFile.get(f.rel) ?? []).some((n) =>
-            n.name.toLowerCase().includes(q)
-            || n.members.some((m) => m.name.toLowerCase().includes(q)))) : g.files,
-      );
-      const out = [];
-      flatten(tree, 0, out, v, byFile, Boolean(q));
-      return out;
+      return treeRows({
+        files: this.listed,
+        nodes: this.graph.nodes,
+        view: this.view,
+        query: this.view.query,
+        diff: this.diff,
+        entries: this.graph.git?.files ?? {},
+      });
     },
 
     get collapsibleKeys() {
-      return collapsibleKeys(this.graph.files);
+      return collapsibleKeys(this.listed);
     },
 
     get allCollapsed() {
@@ -142,6 +185,23 @@ export function registerTree(M) {
       if (!keys.length) return false;
       const have = new Set(this.view.collapsedDirs);
       return keys.every((k) => have.has(k));
+    },
+
+    get countLabel() {
+      return this.diff
+        ? `${this.graph.diffCounts.shown} changed`
+        : `${this.listed.length} files`;
+    },
+
+    get unparsed() {
+      return this.diff ? this.graph.unparsedChanged : [];
+    },
+
+    get unparsedNote() {
+      const n = this.unparsed;
+      const head = n.slice(0, 3).join(', ');
+      return `${n.length} changed file${n.length === 1 ? '' : 's'} cody cannot parse: ` +
+        `${head}${n.length > 3 ? `, +${n.length - 3} more` : ''}`;
     },
 
     toggleAll() {
@@ -161,6 +221,10 @@ export function registerTree(M) {
         'row', `r-${row.type}`,
         this.view.scope === row.path ? 'scoped' : '',
         this.view.focusId === id ? 'focused' : '',
+        row.gone ? 'is-gone' : '',
+        row.status ? `st-${row.status}` : '',
+        // Only worth marking outside diff mode: in it, every row is changed.
+        !this.diff && row.changed ? 'is-changed' : '',
         citable && cites.has(citable) ? 'cited-now'
           : citable && cites.citedAnywhere(citable) ? 'cited-prev' : '',
       ].filter(Boolean).join(' ');
@@ -178,6 +242,7 @@ export function registerTree(M) {
     },
 
     clickFile(row) {
+      if (row.gone) return; // no content, no symbols, nothing to open or cite
       if (this.cite.armed) {
         const node = this.graph.node(row.path);
         if (node) cites.toggle(itemForNode(node), 'click');
@@ -227,7 +292,12 @@ export function registerTree(M) {
       <i class="ph" :class="allCollapsed ? 'ph-arrows-out-line-vertical' : 'ph-arrows-in-line-vertical'"></i>
       <span x-text="allCollapsed ? 'expand all' : 'collapse all'"></span>
     </button>
-    <span class="tree-count" x-text="graph.files.length + ' files'"></span>
+    <span class="tree-count" :class="diff ? 'on' : ''" x-text="countLabel"></span>
+  </div>
+
+  <div x-show="unparsed.length" class="tree-note" :title="unparsed.join('\n')">
+    <i class="ph ph-info"></i>
+    <span x-text="unparsedNote"></span>
   </div>
 
   <div class="tree-rows">
@@ -247,9 +317,11 @@ export function registerTree(M) {
 
       <template x-if="row.type === 'file'">
         <div class="row-inner" @click="clickFile(row)">
-          <i class="ph" :class="langIcon(row.lang)"></i>
+          <i class="ph" :class="row.gone ? 'ph-file-x' : langIcon(row.lang)"></i>
           <span class="label" x-text="row.name"></span>
-          <button type="button" class="scope-btn" @click="scopeTo(row, $event)"
+          <span x-show="row.badge" class="diff-badge" x-text="row.badge"></span>
+          <button type="button" class="scope-btn" x-show="!row.gone"
+                  @click="scopeTo(row, $event)"
                   title="Scope the diagram to this file">
             <i class="ph ph-crop"></i></button>
         </div>

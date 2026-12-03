@@ -11,6 +11,11 @@
  * symbol id, because citation mode has to be able to cite exactly what the
  * pointer is over — the lesson hilite learned the hard way is that hover and
  * click must never disagree.
+ *
+ * Diff mode narrows the canvas to the boxes a changed line falls inside, and
+ * each of those boxes to its changed members. That is done by substituting the
+ * node list the layout sees rather than by teaching the layout about git: the
+ * layout's job is coordinates, and it should stay that way.
  */
 
 import { layout, BOX } from '../lib/layout.mjs';
@@ -44,11 +49,22 @@ export function registerDiagram(M) {
     get view() { return M.store('view'); },
     get cite() { return M.store('cite'); },
 
-    /** Boxes in scope, after the sidebar's scope and the search box. */
+    get diff() { return this.view.diff && this.graph.hasDiff; },
+
+    /** Boxes in scope, after diff mode, the sidebar's scope and the search box. */
     get scoped() {
       const g = this.graph;
       const v = this.view;
       let nodes = g.nodes;
+      if (this.diff) {
+        // Only what the diff touched, and inside each box only the members it
+        // touched — so a 40-method type reads as the three methods you edited.
+        // `memberCount` keeps the original total, because a citation that says
+        // "3 members" of a 40-member class would be a lie.
+        nodes = nodes
+          .filter((n) => n.changed)
+          .map((n) => ({ ...n, members: n.members.filter((m) => m.changed), memberCount: n.members.length }));
+      }
       if (v.scope && v.scope !== 'all') {
         nodes = nodes.filter((n) => n.file === v.scope || n.file.startsWith(v.scope + '/'));
       }
@@ -99,6 +115,9 @@ export function registerDiagram(M) {
         'box',
         `k-${box.node.kind}`,
         this.view.focusId === id ? 'focused' : '',
+        // Outside diff mode this is the only hint that a box is dirty; inside
+        // it, every box is, so marking them all would say nothing.
+        !this.diff && box.node.changed ? 'is-changed' : '',
         cites.has(id) ? 'cited-now' : cites.citedAnywhere(id) ? 'cited-prev' : '',
       ].filter(Boolean).join(' ');
     },
@@ -109,6 +128,7 @@ export function registerDiagram(M) {
         `mk-${m.kind}`,
         m.exported ? 'is-export' : '',
         m.static ? 'is-static' : '',
+        !this.diff && m.changed ? 'is-changed' : '',
         cites.has(m.id) ? 'cited-now' : cites.citedAnywhere(m.id) ? 'cited-prev' : '',
       ].filter(Boolean).join(' ');
     },

@@ -33,7 +33,7 @@ function json(body, status = 200) {
   });
 }
 
-export async function startServer({ root, port = 3097, host = '127.0.0.1', quiet = false } = {}) {
+export async function startServer({ root, port = 3097, host = '127.0.0.1', quiet = false, git = true } = {}) {
   const projectRoot = path.resolve(root);
   let graph = null;
   let scanning = null;
@@ -44,7 +44,7 @@ export async function startServer({ root, port = 3097, host = '127.0.0.1', quiet
     if (graph && !force) return graph;
     if (scanning) return scanning;
     scanning = (async () => {
-      const result = await scan(projectRoot);
+      const result = await scan(projectRoot, { git });
       graph = result;
       allowed = new Set(result.files.map((f) => f.rel));
       scanning = null;
@@ -62,6 +62,13 @@ export async function startServer({ root, port = 3097, host = '127.0.0.1', quiet
       `${c.edges} edge(s) in ${graph.elapsedMs}ms`,
     );
     if (c.errors) console.log(`  ${c.errors} file(s) could not be parsed (see the Issues tab)`);
+    if (graph.git?.dirty) {
+      const gc = graph.git.counts;
+      console.log(
+        `  ${graph.git.branch ?? 'detached'} is dirty: ${gc.changed} changed` +
+        `${gc.deleted ? `, ${gc.deleted} deleted` : ''} → starting in diff mode`,
+      );
+    }
   }
 
   const server = Bun.serve({
@@ -86,6 +93,9 @@ export async function startServer({ root, port = 3097, host = '127.0.0.1', quiet
           port,
           counts: graph?.counts ?? null,
           generatedAt: graph?.generatedAt ?? null,
+          git: graph?.git
+            ? { branch: graph.git.branch, head: graph.git.head, dirty: graph.git.dirty, counts: graph.git.counts }
+            : null,
         });
       }
 

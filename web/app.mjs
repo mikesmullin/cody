@@ -7,6 +7,10 @@
  *   n            next citation group
  *   right-click  clear the current group
  * Anyone who already uses hilite should not have to learn a second set.
+ *
+ * `g` is cody's own addition: it toggles diff mode, which is where a session
+ * usually starts — if the worktree is dirty, the thing you are about to talk
+ * to an agent about is almost always the thing you just changed.
  */
 
 import M from 'https://mikesmullin.github.io/m-js/dist/m.min.js';
@@ -40,6 +44,31 @@ function typing() {
   if (!el) return false;
   const tag = el.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+}
+
+/**
+ * Enter or leave diff mode.
+ *
+ * Each mode gets the tree state that suits it: diff mode lists a handful of
+ * files, so it opens them; full mode lists everything, so it starts shut. That
+ * does mean toggling discards a hand-made expansion, which is the right trade
+ * — the alternative is landing in diff mode with the changed files collapsed,
+ * i.e. a mode that shows nothing.
+ */
+function setDiff(on) {
+  const want = Boolean(on) && graph.hasDiff;
+  view.diff = want;
+  cites.mode = want
+    ? `diff vs HEAD${graph.git?.branch ? ` (branch ${graph.git.branch})` : ''}`
+    : null;
+  view.collapsedDirs = want ? [] : collapsibleKeys(graph.files);
+  view.expandedGaps = [];
+  cite.flash = want
+    ? `diff mode — ${graph.git?.counts?.changed ?? 0} changed file(s)`
+    : 'diff mode off';
+  setTimeout(() => { cite.flash = null; }, 1800);
+  M.redraw();
+  window.dispatchEvent(new CustomEvent('cody:fit'));
 }
 
 function setArmed(on) {
@@ -98,6 +127,9 @@ window.addEventListener('keydown', (ev) => {
   } else if (k === 'd') {
     view.setPane('diagram');
     M.redraw();
+  } else if (k === 'g') {
+    ev.preventDefault();
+    setDiff(!view.diff);
   }
 });
 
@@ -124,8 +156,29 @@ const Shell = () => ({
       .join(' · ');
   },
 
+  get diffLabel() {
+    if (!graph.hasDiff) return 'diff';
+    const c = graph.diffCounts;
+    const bits = [`${c.shown} changed`];
+    if (c.deleted) bits.push(`${c.deleted} deleted`);
+    return bits.join(' · ');
+  },
+
+  get diffTitle() {
+    const base = 'Diff mode (g): only what the worktree changed, vs HEAD';
+    const n = graph.diffCounts.unparsed;
+    return n
+      ? `${base}\n${n} changed file(s) are not a language cody parses`
+      : base;
+  },
+
+  toggleDiff() { setDiff(!view.diff); },
+
   async rescan() {
     await graph.load(true);
+    // A rescan is also how you pick up a commit or a new edit, so diff mode
+    // has to survive it — and has to switch itself off if the tree went clean.
+    if (view.diff && !graph.hasDiff) setDiff(false);
     window.dispatchEvent(new CustomEvent('cody:fit'));
   },
 
@@ -148,6 +201,11 @@ const Shell = () => ({
     </nav>
 
     <span class="grow"></span>
+    <button type="button" class="tool diff-toggle" x-show="graph.hasDiff"
+            :class="view.diff ? 'on' : ''" @click="toggleDiff()"
+            :title="diffTitle">
+      <i class="ph ph-git-diff"></i>
+      <span x-text="diffLabel"></span></button>
     <span class="counts dim" x-show="graph.counts"
           x-text="graph.counts.nodes + ' boxes · ' + graph.counts.members + ' members · ' + graph.counts.edges + ' edges'"></span>
     <label class="toggle" title="Show dependencies that leave the project">
@@ -199,9 +257,21 @@ export async function boot() {
   // The tree opens collapsed. Fully expanded is every symbol of every file at
   // once — 2117 rows on a 151-file checkout — which is a wall, not an
   // overview. Only on first load: a rescan keeps whatever you had open.
+  // A dirty worktree is the strongest available signal about what the user
+  // came here to talk about, so that is where the session starts. Decided once
+  // so a rescan — or committing mid-session — never yanks the mode out from
+  // under you.
+  if (!view.primedDiff) {
+    view.primedDiff = true;
+    view.diff = graph.hasDiff;
+    cites.mode = view.diff
+      ? `diff vs HEAD${graph.git?.branch ? ` (branch ${graph.git.branch})` : ''}`
+      : null;
+  }
   if (!view.primedCollapse) {
     view.primedCollapse = true;
-    view.collapsedDirs = collapsibleKeys(graph.files);
+    // Diff mode lists a handful of files; full mode lists all of them.
+    view.collapsedDirs = view.diff ? [] : collapsibleKeys(graph.files);
   }
   // Drop the static placeholder before mounting. m.js appends its tree, so a
   // leftover boot div stays in the flow and pushes a 100vh layout off-screen.

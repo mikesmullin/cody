@@ -4,9 +4,17 @@
  * The third citation kind, and the one that needs a gesture rather than a
  * click: click a line number to cite one line, click a second with shift held
  * to cite the range. Dragging the gutter does the same thing continuously.
+ *
+ * In diff mode the unchanged lines fold into one clickable banner per run, so
+ * a 900-line file with three edits reads as three edits. Folding is only ever
+ * presentational — the citation still carries the real line numbers, because
+ * what an agent needs is the line in the file, not the line on screen.
  */
 
 import { cites, itemForLines } from '../lib/cite.mjs';
+import {
+  foldSegments, applyExpanded, changedLineSet, removedBeforeMap,
+} from '../lib/diff.mjs';
 
 export function registerSource(M) {
   M.component('codySource', () => ({
@@ -17,6 +25,14 @@ export function registerSource(M) {
     get view() { return M.store('view'); },
     get cite() { return M.store('cite'); },
     get graph() { return M.store('graph'); },
+
+    /** This file's diff entry, or null when it is unchanged. */
+    get entry() { return this.graph.gitEntry(this.view.file); },
+
+    /** Fold only when there is a diff for *this* file to fold around. */
+    get diff() {
+      return Boolean(this.view.diff && this.graph.hasDiff && this.entry);
+    },
 
     /** Members of this file, so a line can be labelled with its symbol. */
     get marks() {
@@ -29,12 +45,63 @@ export function registerSource(M) {
       return map;
     },
 
+    /** Changed ranges for this file, whole-file changes included. */
+    get ranges() {
+      const e = this.entry;
+      if (!e) return [];
+      return e.whole ? [[1, this.view.sourceTotal || 1]] : e.added;
+    },
+
+    get segments() {
+      const e = this.entry;
+      const anchors = (e?.removals ?? []).map((r) => (r.after ?? 0) + 1);
+      return applyExpanded(
+        foldSegments(this.view.sourceTotal, this.ranges, { anchors }),
+        new Set(this.view.expandedGaps),
+      );
+    },
+
     get rows() {
       const marks = this.marks;
-      return this.view.sourceLines.map((text, i) => {
-        const no = this.view.sourceFrom + i;
-        return { no, text: text === '' ? ' ' : text, mark: marks.get(no) ?? null };
+      const from = this.view.sourceFrom;
+      const lines = this.view.sourceLines;
+      const line = (no) => ({
+        type: 'line', key: 'l' + no, no,
+        text: lines[no - from] === '' ? ' ' : lines[no - from],
+        mark: marks.get(no) ?? null,
       });
+
+      if (!this.diff) return lines.map((_, i) => line(from + i));
+
+      const changed = changedLineSet(this.ranges);
+      const removed = removedBeforeMap(this.entry.removals);
+      const out = [];
+      for (const seg of this.segments) {
+        if (seg.type === 'gap') {
+          out.push({
+            type: 'gap', key: seg.key, from: seg.from, to: seg.to, count: seg.count,
+          });
+          continue;
+        }
+        for (let no = seg.from; no <= seg.to; no++) {
+          const gone = removed.get(no);
+          if (gone) out.push({ type: 'removed', key: 'x' + no, at: no, count: gone });
+          out.push({ ...line(no), changed: changed.has(no) });
+        }
+      }
+      // A deletion at the very end of the file sits after the last line, so it
+      // has no following row to hang off.
+      const tail = removed.get(this.view.sourceTotal + 1);
+      if (tail) {
+        out.push({ type: 'removed', key: 'xtail', at: this.view.sourceTotal + 1, count: tail });
+      }
+      return out;
+    },
+
+    get foldedCount() {
+      return this.diff
+        ? this.segments.filter((s) => s.type === 'gap').reduce((n, s) => n + s.count, 0)
+        : 0;
     },
 
     /** Is this line inside the pending or a cited range? */
@@ -56,13 +123,31 @@ export function registerSource(M) {
     },
 
     rowClass(row) {
+      if (row.type !== 'line') return `src-${row.type}`;
       return [
         'src-row',
         row.mark ? 'has-mark' : '',
+        row.changed ? 'is-changed' : '',
         this.inPending(row.no) ? 'pending' : '',
         this.citedLine(row.no) ? 'cited' : '',
         this.view.gotoLine === row.no ? 'target' : '',
       ].filter(Boolean).join(' ');
+    },
+
+    // --- folding -------------------------------------------------------------
+
+    openGap(row) {
+      this.view.openGap(row.key);
+      M.redraw();
+    },
+
+    unfoldAll() {
+      this.view.unfoldAll(this.segments.filter((s) => s.type === 'gap').map((s) => s.key));
+      M.redraw();
+    },
+
+    gapLabel(row) {
+      return `${row.count} unchanged line${row.count === 1 ? '' : 's'}`;
     },
 
     // --- citation gesture ---------------------------------------------------
@@ -132,6 +217,7 @@ export function registerSource(M) {
         vis: row.mark.vis,
         exported: row.mark.exported,
         async: row.mark.async,
+        changedLines: row.mark.changedLines,
         code: code.length <= 40 ? code : undefined,
       }, 'symbol');
     },
@@ -148,11 +234,19 @@ export function registerSource(M) {
     },
 
     template: `
-<div class="source">
+<div class="source" :class="diff ? 'folded' : ''">
   <div class="source-head">
     <i class="ph ph-file-code"></i>
     <span class="path" x-text="view.file"></span>
     <span class="meta" x-text="view.sourceTotal + ' lines'"></span>
+    <span x-show="diff" class="diff-chip">
+      <i class="ph ph-git-diff"></i>
+      <span x-text="entry ? (entry.status === 'untracked' ? 'new file' : '+' + entry.plus + ' −' + entry.minus) : ''"></span>
+    </span>
+    <span class="grow"></span>
+    <button type="button" class="tool" x-show="foldedCount" @click="unfoldAll()"
+            :title="'Show the ' + foldedCount + ' folded line(s)'">
+      <i class="ph ph-arrows-out-line-vertical"></i> unfold</button>
     <button type="button" class="tool" @click="view.setPane('diagram')">
       <i class="ph ph-diamonds-four"></i> diagram</button>
   </div>
@@ -160,17 +254,39 @@ export function registerSource(M) {
   <p x-show="view.sourceError" class="source-error" x-text="view.sourceError"></p>
 
   <div class="source-body" @mouseleave="dragging = false">
-    <div x-for="row in rows" :key="row.no" :class="rowClass(row)" :data-line="row.no"
-         @mousedown="downLine(row, $event)"
-         @mouseenter="overLine(row)"
-         @mouseup="upLine(row)">
-      <span class="gutter" x-text="row.no"></span>
-      <button type="button" x-show="row.mark" class="mark-btn"
-              @click="citeMark(row, $event)"
-              :title="'Cite ' + (row.mark ? row.mark.name : '')">
-        <i class="ph ph-crosshair"></i>
-      </button>
-      <code class="code" x-text="row.text"></code>
+    <div x-for="row in rows" :key="row.key" :class="rowClass(row)"
+         :data-line="row.no || ''">
+
+      <template x-if="row.type === 'line'">
+        <div class="row-inner"
+             @mousedown="downLine(row, $event)"
+             @mouseenter="overLine(row)"
+             @mouseup="upLine(row)">
+          <span class="gutter" x-text="row.no"></span>
+          <button type="button" x-show="row.mark" class="mark-btn"
+                  @click="citeMark(row, $event)"
+                  :title="'Cite ' + (row.mark ? row.mark.name : '')">
+            <i class="ph ph-crosshair"></i>
+          </button>
+          <code class="code" x-text="row.text"></code>
+        </div>
+      </template>
+
+      <template x-if="row.type === 'gap'">
+        <div class="row-inner fold" @click="openGap(row)"
+             :title="'Show lines ' + row.from + '–' + row.to">
+          <span class="gutter"><i class="ph ph-dots-three-vertical"></i></span>
+          <code class="code fold-label" x-text="gapLabel(row)"></code>
+        </div>
+      </template>
+
+      <template x-if="row.type === 'removed'">
+        <div class="row-inner">
+          <span class="gutter"><i class="ph ph-minus"></i></span>
+          <code class="code removed-label"
+                x-text="row.count + ' line' + (row.count === 1 ? '' : 's') + ' removed'"></code>
+        </div>
+      </template>
     </div>
   </div>
 </div>`,

@@ -1,5 +1,5 @@
 import { test, expect, describe } from 'bun:test';
-import { collapsibleKeys } from '../web/components/tree.mjs';
+import { collapsibleKeys, treeRows } from '../web/components/tree.mjs';
 
 /**
  * The view store's collapse contract, as the tree reads it. Kept here rather
@@ -89,5 +89,75 @@ describe('default-collapsed start', () => {
     const after = collapsibleKeys([{ rel: 'a.mjs' }, { rel: 'b.mjs' }]);
     expect(before).not.toContain('file:b.mjs');
     expect(after).toContain('file:b.mjs');
+  });
+});
+
+describe('diff mode rows', () => {
+  const nodes = [
+    {
+      id: 'src/a.rs', name: 'a.rs', kind: 'module', file: 'src/a.rs',
+      line: 1, endLine: 90, changed: true,
+      members: [
+        { id: 'src/a.rs#edited', name: 'edited', kind: 'function', vis: '+', line: 10, changed: true },
+        { id: 'src/a.rs#quiet', name: 'quiet', kind: 'function', vis: '+', line: 50 },
+      ],
+    },
+    {
+      id: 'src/a.rs#Inner', name: 'Inner', kind: 'struct', file: 'src/a.rs',
+      line: 60, endLine: 80, members: [{ id: 'src/a.rs#Inner.f', name: 'f', kind: 'field', vis: '-', line: 61 }],
+    },
+  ];
+  const entries = { 'src/a.rs': { status: 'modified', plus: 4, minus: 1, whole: false, added: [[10, 10]] } };
+  const view = fakeView();
+
+  test('full mode lists every symbol', () => {
+    const rows = treeRows({ files: files('src/a.rs'), nodes, view });
+    expect(rows.filter((r) => r.type === 'member').map((r) => r.name)).toEqual(['edited', 'quiet', 'f']);
+  });
+
+  test('diff mode narrows a changed file to its changed symbols', () => {
+    const rows = treeRows({ files: files('src/a.rs'), nodes, view, diff: true, entries });
+    expect(rows.filter((r) => r.type === 'member').map((r) => r.name)).toEqual(['edited']);
+    // An untouched nested type is not part of this diff, so neither is its box.
+    expect(rows.some((r) => r.type === 'box')).toBe(false);
+  });
+
+  test('the file row carries a badge in diff mode', () => {
+    const rows = treeRows({ files: files('src/a.rs'), nodes, view, diff: true, entries });
+    expect(rows.find((r) => r.type === 'file')).toMatchObject({ badge: '+4 −1', status: 'modified' });
+  });
+
+  test('a deleted file is listed but holds nothing', () => {
+    const rows = treeRows({
+      files: [{ rel: 'src/gone.rs', lang: 'rust', gone: true }],
+      nodes, view, diff: true, entries,
+    });
+    const file = rows.find((r) => r.type === 'file');
+    expect(file).toMatchObject({ gone: true, status: 'deleted' });
+    // Nothing on disk, so no symbols can be listed under it.
+    expect(rows.filter((r) => r.type !== 'dir' && r.type !== 'file')).toEqual([]);
+  });
+
+  test('a changed file whose edit missed every symbol still shows as a row', () => {
+    // An edited import or comment belongs to no symbol. Showing the file alone
+    // is the honest answer; showing nothing looks like a bug.
+    const quiet = [{
+      id: 'src/b.rs', name: 'b.rs', kind: 'module', file: 'src/b.rs', line: 1, endLine: 40,
+      members: [{ id: 'src/b.rs#f', name: 'f', kind: 'function', vis: '+', line: 20 }],
+    }];
+    const rows = treeRows({
+      files: files('src/b.rs'), nodes: quiet, view, diff: true,
+      entries: { 'src/b.rs': { status: 'modified', plus: 1, minus: 0, whole: false, added: [[3, 3]] } },
+    });
+    expect(rows.filter((r) => r.type === 'file')).toHaveLength(1);
+    expect(rows.filter((r) => r.type === 'member')).toHaveLength(0);
+  });
+
+  test('a search still sees past a collapsed tree in diff mode', () => {
+    const shut = fakeView(collapsibleKeys(files('src/a.rs')));
+    const rows = treeRows({
+      files: files('src/a.rs'), nodes, view: shut, query: 'edited', diff: true, entries,
+    });
+    expect(rows.filter((r) => r.type === 'member').map((r) => r.name)).toEqual(['edited']);
   });
 });

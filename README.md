@@ -17,6 +17,10 @@ source lines. Then press **E** and point: clicking a class, a function, or a
 range of lines adds it to a Citation Group on your clipboard. Paste that into
 your agent's chat and it knows *exactly* what you meant.
 
+If the worktree is dirty, cody opens in **diff mode** — the tree lists only the
+files you changed, the diagram only the types you changed, and the source view
+folds every unchanged line away. See [Diff mode](#diff-mode).
+
 It is [hilite](https://github.com/mikesmullin/hilite) for code instead of DOM.
 hilite cites a rendered UI region by xpath; cody cites a symbol by id. Same
 gestures (`E` arms, click toggles, `N` next group), same fenced clipboard
@@ -48,6 +52,7 @@ over.
 cody web [dir]        scan dir (default: .) and open the browser UI
 cody graph [dir]      print the scanned graph as JSON
 cody symbols [dir]    list every symbol as  kind<TAB>id<TAB>file:line
+cody diff [dir]       what the worktree changed, and the symbols it touched
 cody langs            list supported languages
 ```
 
@@ -56,6 +61,7 @@ cody langs            list supported languages
 | `--port <n>` | port for `web` (default 3097) |
 | `--no-open` | do not launch a browser |
 | `--host <h>` | bind address (default `127.0.0.1`) |
+| `--no-diff` | skip git entirely; no diff mode in the UI |
 
 ### Gestures
 
@@ -73,6 +79,8 @@ cody langs            list supported languages
 | right-click | clear the current group |
 | `F` | fit the diagram to the window |
 | `/` | focus the filter box |
+| `G` | diff mode on / off |
+| click a **fold banner** | reveal the unchanged lines it is hiding |
 | collapse all | fold every folder and file; the tree **starts collapsed**, and a search sees past it |
 | scroll | zoom, about the pointer |
 | drag the background | pan |
@@ -80,6 +88,44 @@ cody langs            list supported languages
 
 Every citation goes to the clipboard immediately — the point is to paste into
 a chat without reaching for a button. **Copy** re-copies if focus was lost.
+
+## Diff mode
+
+In a git worktree with uncommitted work, cody starts in diff mode, because the
+code you are about to talk to an agent about is almost always the code you just
+changed. `G` toggles it; the button in the top bar shows the counts.
+
+The comparison is **against HEAD**, so staged and unstaged changes are one
+thing — that is what "uncommitted" means to the person looking at it.
+
+| view | diff mode shows |
+|------|-----------------|
+| **tree** | only changed files, and under each only the symbols a changed line falls inside. A changed file whose edit landed between symbols (an import, a comment) shows as a bare file row. Deleted files are listed, struck through, holding nothing. |
+| **diagram** | only boxes a changed line falls inside, and inside each box only its changed members — a 40-method type reads as the three methods you edited. |
+| **source** | changed lines highlighted; every unchanged run folds into one `156 unchanged lines` banner you can click to open. Deleted lines leave a `3 lines removed` marker, since they have no line left to highlight. |
+
+Line numbers never change: folding is presentational, and a citation always
+carries the real line in the file.
+
+```
+cody diff            # the same answer on stdout
+cody diff --json     # …as JSON
+```
+
+Citations made in diff mode carry the fact:
+
+```
+scope:   diff vs HEAD (branch main)
+
+- sym:    app/src/components/agent_editor.rs#isolation_mode
+  kind:   function (visibility -)
+  file:   app/src/components/agent_editor.rs:204-217
+  changed: lines 204-217
+```
+
+That `changed:` line is the point. Without it the agent gets "look at this
+function"; with it, "look at what I just changed in this function" — and the
+symbol id alone cannot express the difference.
 
 ## The reference
 
@@ -186,6 +232,30 @@ to fold them back in, one arrow per package or crate.
   question at that scale is "what depends on what", not "what are the
   arguments".
 
+- **Wide layers wrap.** A layer is a row, and a row of 24 boxes is 7,700px
+  wide — which fits a window at 16%, where nothing is legible. So a layer
+  splits into as many rows as it takes to keep the canvas near a 1.7 aspect
+  ratio, at a width derived from the layout's own totals rather than from the
+  window (deciding layout from the viewport and then fitting to it is the
+  bistable trap that `fit` already learned about). Diff mode made this urgent,
+  since its boxes are mostly unconnected and all pile into layer 0, but a large
+  clean project was laying out 39,000px wide.
+
+- **The diff is read at scan time, not in the browser.** git's line numbers and
+  the parser's line numbers are only comparable if they came from the same read
+  of the file. Polling git separately would be cheaper and would quietly
+  mis-mark every symbol below an edit.
+
+- **Untracked files are listed one by one** (`--untracked-files=all`). git's
+  default collapses a wholly-new directory into a single `newdir/` entry, which
+  matches no scanned file — so every file in a new folder would be invisible in
+  exactly the mode meant to show new work.
+
+- **A changed file cody cannot parse is still named.** A dirty `Cargo.lock` or
+  `README.md` has no grammar and so no symbols, but counting it in the top bar
+  and then not listing it would leave two numbers on screen disagreeing. Diff
+  mode counts what it can show and says what it cannot.
+
 - **Pan and zoom never redraw.** m.js owns every structural change; a drag
   writes exactly one `transform` attribute per frame. The one exception is
   crossing the semantic-zoom threshold, which really is structural — and that
@@ -233,9 +303,11 @@ trees rather than regex guesses, and
 | `src/scan/walk.mjs` | directory walk, ignores vendored trees |
 | `src/scan/model.mjs` | the one shape every extractor produces |
 | `src/scan/extract/*.mjs` | one extractor per language |
-| `src/scan/graph.mjs` | scan + edge resolution |
+| `src/scan/graph.mjs` | scan + edge resolution + diff annotation |
+| `src/scan/git.mjs` | worktree status and changed line ranges |
 | `src/server/serve.mjs` | the local web service |
 | `web/lib/layout.mjs` | layered DAG layout (pure, testable) |
+| `web/lib/diff.mjs` | folding unchanged lines (pure, testable) |
 | `web/lib/cite.mjs` | citation groups + clipboard |
 | `web/components/*.mjs` | m.js components: diagram, tree, source, panel, cite bar |
 
@@ -245,9 +317,10 @@ trees rather than regex guesses, and
 bun test tests/
 ```
 
-85 tests over the extractors, edge resolution, layout, citations and the
-server — including path-traversal refusal and a named regression test for each
-defect called out above.
+164 tests over the extractors, edge resolution, layout, citations, the diff
+and the server — including path-traversal refusal, a real temporary git repo
+for the worktree cases, and a named regression test for each defect called out
+above.
 
 ## License
 

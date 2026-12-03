@@ -19,6 +19,12 @@
   --danger: #ef4444;
   --cite: #fbbf24;
   --cite-dim: #92400e;
+  /* Diff green is deliberately not --ok: a changed line is information, not a
+     pass, and the two must not read as the same signal on the same screen. */
+  --diff: #4ade80;
+  --diff-bg: rgba(74,222,128,.10);
+  --diff-edge: rgba(74,222,128,.55);
+  --gone: #f87171;
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --sans: ui-sans-serif, system-ui, -apple-system, sans-serif;
 
@@ -166,6 +172,13 @@ button.primary:disabled { opacity: .35; cursor: default; }
   margin-left: auto; color: var(--dim); font: 400 10px/1 var(--mono);
 }
 
+.tree-note {
+  display: flex; align-items: flex-start; gap: 6px; flex-shrink: 0;
+  padding: 6px 10px; border-bottom: 1px solid var(--border);
+  color: var(--dim); font: 400 10px/1.4 var(--sans); cursor: default;
+}
+.tree-note i { font-size: 12px; flex-shrink: 0; margin-top: 1px; }
+
 .tree-rows { overflow: auto; flex: 1; padding: 4px 0 10px; }
 
 .row { font: 400 12px/1 var(--sans); }
@@ -190,6 +203,33 @@ button.primary:disabled { opacity: .35; cursor: default; }
 .row.r-member .vis { color: var(--ok); width: 7px; flex-shrink: 0; font-weight: 700; }
 .row.r-member .line { color: var(--dim); font-size: 10px; margin-left: auto; flex-shrink: 0; }
 .row .stereo { color: var(--dim); font: 400 10px/1 var(--mono); }
+
+/* ── diff marks in the tree ────────────────────────────────────────────── */
+
+.diff-badge {
+  margin-left: auto; flex-shrink: 0; padding: 1px 5px; border-radius: 999px;
+  font: 500 9px/1.5 var(--mono); letter-spacing: .02em;
+  color: var(--diff); background: var(--diff-bg);
+  border: 1px solid var(--diff-edge);
+}
+.row.st-untracked .diff-badge { color: #86efac; }
+.row.st-deleted .diff-badge,
+.row.is-gone .diff-badge { color: var(--gone); background: rgba(248,113,113,.1); border-color: rgba(248,113,113,.45); }
+/* A deleted file is listed so the change is visible, but there is nothing on
+   disk behind it — so it must not look clickable. */
+.row.is-gone .row-inner { cursor: default; opacity: .62; }
+.row.is-gone .label { text-decoration: line-through; color: var(--muted); }
+.row.is-gone i { color: var(--gone); }
+.row.is-gone .row-inner:hover { background: transparent; }
+/* Outside diff mode, a quiet rail is all the hint a dirty symbol needs. */
+.row.is-changed .row-inner { box-shadow: inset 2px 0 0 var(--diff-edge); }
+.tree-count.on { color: var(--diff); }
+
+.diff-toggle.on {
+  color: var(--diff) !important; border-color: var(--diff-edge) !important;
+  background: var(--diff-bg) !important;
+}
+.diff-toggle span { font: 500 10px/1 var(--mono); }
 
 .row.focused .row-inner { background: var(--panel-3); border-left-color: var(--accent); }
 .row.scoped .row-inner { border-left-color: var(--accent-2); }
@@ -267,7 +307,11 @@ button.primary:disabled { opacity: .35; cursor: default; }
 .mem .mem-text.more { fill: var(--dim); font-style: italic; }
 
 /* citation marks — the same yellow hilite uses */
-.box.cited-now .box-bg { stroke: var(--cite); stroke-width: 2.2; fill: #241d0e; }
+.box.is-changed .box-bg { stroke: var(--diff-edge); stroke-dasharray: none; }
+.mem.is-changed .mem-hit { fill: var(--diff-bg); }
+.mem.is-changed .mem-text { fill: #bbf7d0; }
+
+.box.cited-now .box-bg { stroke: var(--cite); stroke-width: 2.2; stroke-dasharray: none; fill: #241d0e; }
 .box.cited-prev .box-bg { stroke: var(--cite-dim); stroke-dasharray: 4 3; }
 .mem.cited-now .mem-hit { fill: rgba(251,191,36,.2); }
 .mem.cited-now .mem-text { fill: var(--cite); }
@@ -307,7 +351,11 @@ body.citing .mem:hover .mem-hit { fill: rgba(251,191,36,.3); }
 }
 .source-body { overflow: auto; flex: 1; padding: 8px 0 40px; }
 
-.src-row {
+.src-row, .src-gap, .src-removed { display: block; }
+/* The row's contents moved into .row-inner when folding gave the source view
+   more than one kind of row; the outer element stays the state carrier so the
+   existing .src-row.cited / .pending / .target rules keep working. */
+.src-row .row-inner, .src-gap .row-inner, .src-removed .row-inner {
   display: flex; align-items: flex-start; gap: 0;
   font: 400 12px/1.55 var(--mono); user-select: none;
 }
@@ -330,6 +378,43 @@ body.citing .mem:hover .mem-hit { fill: rgba(251,191,36,.3); }
 .src-row.cited .gutter { color: var(--cite); }
 .src-row.target { background: var(--panel-3); }
 body.citing .src-row .gutter { cursor: crosshair; }
+
+/* ── folded source ─────────────────────────────────────────────────────── */
+
+.src-row.is-changed { background: var(--diff-bg); }
+.src-row.is-changed .gutter { color: var(--diff); border-right-color: var(--diff-edge); }
+.src-row.is-changed .code { color: #e3fbe9; }
+/* Citation state has to win over the diff tint: it is the thing the user is
+   actively doing, and in diff mode every interesting line is already green. */
+.src-row.is-changed.cited { background: rgba(251,191,36,.18); }
+.src-row.is-changed.pending { background: rgba(251,191,36,.12); }
+
+.src-gap .row-inner { cursor: pointer; opacity: .75; }
+.src-gap .row-inner:hover { opacity: 1; background: var(--panel-2); }
+.src-gap .gutter {
+  width: 52px; flex-shrink: 0; text-align: right; padding-right: 10px;
+  color: var(--dim); border-right: 1px solid var(--border);
+}
+.src-gap .fold-label {
+  padding-left: 12px; color: var(--dim); font-style: italic; font-size: 11px;
+}
+.src-gap .row-inner:hover .fold-label { color: var(--muted); }
+
+.src-removed .gutter {
+  width: 52px; flex-shrink: 0; text-align: right; padding-right: 10px;
+  color: var(--gone); border-right: 1px solid rgba(248,113,113,.4);
+}
+.src-removed .removed-label {
+  padding-left: 12px; color: var(--gone); font-size: 11px; font-style: italic;
+  opacity: .85;
+}
+
+.source-head .tool { margin-left: 0; }
+.diff-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px;
+  border-radius: 999px; font: 500 10px/1.5 var(--mono);
+  color: var(--diff); background: var(--diff-bg); border: 1px solid var(--diff-edge);
+}
 
 /* ── reference panel ───────────────────────────────────────────────────── */
 

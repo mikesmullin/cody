@@ -140,3 +140,51 @@ describe('item builders', () => {
     expect(itemForLines('a.mjs', 3, 3).id).toBe('a.mjs:L3');
   });
 });
+
+describe('diff mode in the report', () => {
+  const changedFn = { ...fn, changedLines: [[12, 14], [18, 18]] };
+
+  test('a cited symbol says which of its lines are new', () => {
+    // The most useful line in the block when reviewing a diff: "this function,
+    // and lines 12-14 and 18 are the new part".
+    const c = new Citations({ root: '/p' });
+    c.toggle(itemForMember(node, changedFn));
+    expect(c.report()).toContain('changed: lines 12-14, 18');
+  });
+
+  test('an unchanged symbol gets no changed line at all', () => {
+    const c = new Citations({ root: '/p' });
+    c.toggle(itemForMember(node, fn));
+    expect(c.report()).not.toContain('changed:');
+  });
+
+  test('the group records that it was cited in diff mode', () => {
+    // Without it the agent cannot tell "look at this function" from "look at
+    // what I just changed in this function" — the ids are identical.
+    const c = new Citations({ root: '/p' });
+    c.mode = 'diff vs HEAD (branch main)';
+    c.toggle(itemForNode(node));
+    expect(c.report()).toContain('scope:   diff vs HEAD (branch main)');
+  });
+
+  test('no mode set, no scope line', () => {
+    const c = new Citations({ root: '/p' });
+    c.toggle(itemForNode(node));
+    expect(c.report()).not.toContain('scope:');
+  });
+
+  test('a diagram box filtered to changed members reports the real total', () => {
+    // The diagram hands over a node whose members are only the changed ones;
+    // claiming the type has two members would be a lie.
+    const c = new Citations({ root: '/p' });
+    c.toggle(itemForNode({ ...node, members: [{}, {}], memberCount: 41 }));
+    expect(c.report()).toContain('members: 2 of 41');
+  });
+
+  test('outside diff mode the member count is plain', () => {
+    const c = new Citations({ root: '/p' });
+    c.toggle(itemForNode(node));
+    expect(c.report()).toContain('members: 2');
+    expect(c.report()).not.toContain(' of ');
+  });
+});

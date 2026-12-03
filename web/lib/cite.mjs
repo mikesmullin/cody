@@ -20,6 +20,12 @@ export class Citations {
   constructor({ root = '', tool = `cody v${VERSION}` } = {}) {
     this.root = root;
     this.tool = tool;
+    /**
+     * What the user was looking at when they cited. In diff mode this is the
+     * difference between "look at this function" and "look at what I just
+     * changed in this function", and the agent cannot infer it from the ids.
+     */
+    this.mode = null;
     this.groupNo = 1;
     /** groupNo -> { via, when, items: Map<id, item> } */
     this.groups = new Map();
@@ -86,6 +92,7 @@ export class Citations {
   _touch(g, via) {
     g.via = via;
     g.when = new Date().toISOString();
+    g.mode = this.mode;
   }
 
   /** Clear the current group's citations; the group number does not advance. */
@@ -144,6 +151,7 @@ export class Citations {
       lines.push(`when:    ${g.when}`);
       lines.push(`tool:    ${this.tool}`);
       lines.push(`via:     ${g.via}`);
+      if (g.mode) lines.push(`scope:   ${g.mode}`);
       lines.push(`matched: ${g.items.size} symbol(s)`);
       lines.push('');
       for (const item of g.items.values()) lines.push(...renderItem(item));
@@ -184,6 +192,12 @@ export class Citations {
  */
 export const cites = new Citations();
 
+/** `44-47, 51` — twinned with the same helper in src/scan/git.mjs, which
+ * serves the CLI; src and web cannot import across each other cleanly. */
+export function formatRanges(ranges) {
+  return ranges.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(', ');
+}
+
 function renderItem(item) {
   const out = [];
   const where = item.from === item.to
@@ -198,6 +212,11 @@ function renderItem(item) {
   ].filter(Boolean);
   out.push(`  kind:   ${item.kind}${flags.length ? ` (${flags.join(', ')})` : ''}`);
   out.push(`  file:   ${where}`);
+  if (item.changedLines?.length) {
+    // The most useful line in the whole block when reviewing a diff: it tells
+    // the agent which part of the symbol is new, not merely that it is dirty.
+    out.push(`  changed: lines ${formatRanges(item.changedLines)}`);
+  }
   if (item.sig) out.push(`  sig:    ${item.name}${item.sig}${item.returns ? ` -> ${item.returns}` : ''}`);
   else if (item.returns) out.push(`  type:   ${item.returns}`);
   if (item.stereotype) out.push(`  uml:    «${item.stereotype}»`);
@@ -237,7 +256,15 @@ export function itemForNode(node) {
     to: node.endLine,
     vis: node.vis,
     stereotype: node.stereotype,
-    members: node.members?.length ? `${node.members.length}` : undefined,
+    changedLines: node.changedLines,
+    // In diff mode the diagram hands over a node whose members are only the
+    // changed ones; `memberCount` is the real total, so the citation can say
+    // "3 of 41" instead of claiming the type has three members.
+    members: node.members?.length
+      ? (node.memberCount && node.memberCount !== node.members.length
+        ? `${node.members.length} of ${node.memberCount}`
+        : `${node.members.length}`)
+      : undefined,
   };
 }
 
@@ -256,6 +283,7 @@ export function itemForMember(node, member) {
     exported: member.exported,
     async: member.async,
     static: member.static,
+    changedLines: member.changedLines,
   };
 }
 
